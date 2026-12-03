@@ -64,7 +64,20 @@ class CustomARView: ARView, ARSessionDelegate {
 
         // Run session with stable tracking safely after view is attached to window
         self.session.run(config)
+        setupCoachingOverlay()
         print("[ARDEBUG] ARSession started safely after view attached to window")
+    }
+
+    private func setupCoachingOverlay() {
+        let existing = subviews.contains { $0 is ARCoachingOverlayView }
+        guard !existing else { return }
+        let coachingOverlay = ARCoachingOverlayView()
+        coachingOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        coachingOverlay.frame = self.bounds
+        coachingOverlay.session = self.session
+        coachingOverlay.goal = .horizontalPlane
+        coachingOverlay.activatesAutomatically = true
+        self.addSubview(coachingOverlay)
     }
 
     private func setupGestureRecognizers() {
@@ -86,10 +99,10 @@ class CustomARView: ARView, ARSessionDelegate {
         // 1. Check if user tapped on an existing 3D entity (Selection / Interaction)
         if let hitEntity = self.entity(at: location) {
             for (index, item) in placedAnchors.enumerated() {
-                if item.entity == hitEntity || item.entity.children.contains(hitEntity) {
+                if isDescendant(hitEntity, of: item.entity) {
                     selectedIndex = index
-                    let relativeScale = item.entity.scale.x / max(item.character.defaultScale, 0.01)
-                    print("[ARDEBUG] Selected existing model: \(item.character.displayName) at index \(index), relativeScale=\(relativeScale)")
+                    let relativeScale = item.entity.scale.x
+                    print("[ARDEBUG] Selected existing model: \(item.character.displayName) at index \(index), scale=\(relativeScale)")
                     onModelSelected?(item.character, relativeScale)
                     triggerHaptic()
                     return
@@ -181,19 +194,18 @@ class CustomARView: ARView, ARSessionDelegate {
     func resetActiveModelScale() {
         guard let idx = selectedIndex, idx < placedAnchors.count else { return }
         let item = placedAnchors[idx]
-        item.entity.scale = SIMD3<Float>(repeating: item.character.defaultScale)
+        item.entity.scale = SIMD3<Float>(repeating: 1.0)
         triggerHaptic()
         onModelSelected?(item.character, 1.0)
-        print("[ARDEBUG] Reset scale for \(item.character.displayName) to 1.0x (\(item.character.defaultScale))")
+        print("[ARDEBUG] Reset scale for \(item.character.displayName) to 1.0x")
     }
 
     func adjustActiveModelScale(delta: Float) {
         guard let idx = selectedIndex, idx < placedAnchors.count else { return }
         let item = placedAnchors[idx]
-        let baseScale = max(item.character.defaultScale, 0.01)
-        let currentRelative = item.entity.scale.x / baseScale
+        let currentRelative = item.entity.scale.x
         let targetRelative = min(max(currentRelative + delta, 0.3), 3.0)
-        item.entity.scale = SIMD3<Float>(repeating: targetRelative * baseScale)
+        item.entity.scale = SIMD3<Float>(repeating: targetRelative)
         triggerHaptic()
         onModelSelected?(item.character, targetRelative)
         print("[ARDEBUG] Adjusted scale for \(item.character.displayName) to \(String(format: "%.2f", targetRelative))x")
@@ -239,8 +251,7 @@ class CustomARView: ARView, ARSessionDelegate {
         onAnchorCountChanged?(placedAnchors.count)
         if let newIdx = selectedIndex {
             let remaining = placedAnchors[newIdx]
-            let relativeScale = remaining.entity.scale.x / max(remaining.character.defaultScale, 0.01)
-            onModelSelected?(remaining.character, relativeScale)
+            onModelSelected?(remaining.character, remaining.entity.scale.x)
         } else {
             onModelDeselected?()
         }
@@ -263,6 +274,15 @@ class CustomARView: ARView, ARSessionDelegate {
     func deselectActiveModel() {
         selectedIndex = nil
         onModelDeselected?()
+    }
+
+    private func isDescendant(_ entity: Entity, of root: Entity) -> Bool {
+        var current: Entity? = entity
+        while let node = current {
+            if node === root { return true }
+            current = node.parent
+        }
+        return false
     }
 
     private func triggerHaptic() {

@@ -24,32 +24,62 @@ class ModelManager {
         // Attempt loading USDZ from Bundle
         if let url = Bundle.main.url(forResource: character.modelName, withExtension: "usdz") {
             do {
-                let entity = try Entity.loadModel(contentsOf: url)
-                setupModelEntity(entity, for: character)
+                let loaded = try Entity.load(contentsOf: url)
+                let wrapper = normalizeAndWrap(loaded, for: character)
+                modelCache[character.modelName] = wrapper
+                print("[ARDEBUG] Successfully preloaded USDZ via Entity.load: \(character.displayName)")
                 return
             } catch {
-                print("[ARDEBUG] loadModel failed for \(character.modelName): \(error), trying Entity.load...")
+                print("[ARDEBUG] Entity.load failed for \(character.modelName): \(error), trying Entity.loadModel...")
             }
 
             do {
-                let loaded = try Entity.load(contentsOf: url)
-                if let modelEntity = loaded as? ModelEntity {
-                    setupModelEntity(modelEntity, for: character)
-                } else {
-                    let wrapper = ModelEntity()
-                    wrapper.addChild(loaded)
-                    setupModelEntity(wrapper, for: character)
-                }
+                let entity = try Entity.loadModel(contentsOf: url)
+                let wrapper = normalizeAndWrap(entity, for: character)
+                modelCache[character.modelName] = wrapper
+                print("[ARDEBUG] Successfully preloaded USDZ via Entity.loadModel: \(character.displayName)")
                 return
             } catch {
-                print("[ARDEBUG] Entity.load also failed for \(character.modelName): \(error)")
+                print("[ARDEBUG] Entity.loadModel also failed for \(character.modelName): \(error)")
             }
+        } else {
+            print("[ARDEBUG] USDZ file not found in Bundle for: \(character.modelName)")
         }
 
         // Procedural fallback model: ensures 0 crashes when USDZ is not found
         let fallback = createFallbackEntity(for: character)
         modelCache[character.modelName] = fallback
         print("[ARDEBUG] Created procedural fallback ModelEntity for: \(character.displayName)")
+    }
+
+    private func normalizeAndWrap(_ loaded: Entity, for character: MemeCharacter) -> ModelEntity {
+        let wrapper = ModelEntity()
+        loaded.scale = SIMD3<Float>(repeating: 1.0)
+        loaded.position = .zero
+
+        let bounds = loaded.visualBounds(relativeTo: nil)
+        let extents = bounds.extents
+        let maxDim = max(extents.x, max(extents.y, extents.z))
+
+        if maxDim > 0.0001 {
+            let normScale = character.defaultScale / maxDim
+            loaded.scale = SIMD3<Float>(repeating: normScale)
+            loaded.position = SIMD3<Float>(
+                -bounds.center.x * normScale,
+                -bounds.min.y * normScale,
+                -bounds.center.z * normScale
+            )
+            print("[ARDEBUG] Normalized \(character.modelName): rawMaxDim=\(maxDim), normScale=\(normScale)")
+        } else {
+            loaded.scale = SIMD3<Float>(repeating: character.defaultScale)
+            print("[ARDEBUG] Warning: zero bounds for \(character.modelName), using defaultScale=\(character.defaultScale)")
+        }
+
+        wrapper.addChild(loaded)
+        wrapper.generateCollisionShapes(recursive: true)
+        wrapper.scale = SIMD3<Float>(repeating: 1.0)
+        playAllAnimations(on: wrapper)
+        return wrapper
     }
 
     func getModelInstance(for character: MemeCharacter) -> ModelEntity {
@@ -68,14 +98,6 @@ class ModelManager {
 
         let fallback = createFallbackEntity(for: character)
         return fallback.clone(recursive: true)
-    }
-
-    private func setupModelEntity(_ entity: ModelEntity, for character: MemeCharacter) {
-        entity.generateCollisionShapes(recursive: true)
-        entity.scale = SIMD3<Float>(repeating: character.defaultScale)
-        playAllAnimations(on: entity)
-        modelCache[character.modelName] = entity
-        print("[ARDEBUG] Successfully preloaded and cached ModelEntity: \(character.displayName)")
     }
 
     private func playAllAnimations(on entity: Entity) {
