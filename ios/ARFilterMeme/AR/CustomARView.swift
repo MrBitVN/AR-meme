@@ -88,9 +88,9 @@ class CustomARView: ARView, ARSessionDelegate {
             for (index, item) in placedAnchors.enumerated() {
                 if item.entity == hitEntity || item.entity.children.contains(hitEntity) {
                     selectedIndex = index
-                    let scale = item.entity.scale.x
-                    print("[ARDEBUG] Selected existing model: \(item.character.displayName) at index \(index), scale=\(scale)")
-                    onModelSelected?(item.character, scale)
+                    let relativeScale = item.entity.scale.x / max(item.character.defaultScale, 0.01)
+                    print("[ARDEBUG] Selected existing model: \(item.character.displayName) at index \(index), relativeScale=\(relativeScale)")
+                    onModelSelected?(item.character, relativeScale)
                     triggerHaptic()
                     return
                 }
@@ -108,7 +108,7 @@ class CustomARView: ARView, ARSessionDelegate {
             placedAnchors.append((anchor: anchor, entity: modelEntity, character: activeCharacter))
             selectedIndex = placedAnchors.count - 1
             onAnchorCountChanged?(placedAnchors.count)
-            onModelSelected?(activeCharacter, modelEntity.scale.x)
+            onModelSelected?(activeCharacter, 1.0)
             triggerHaptic()
             print("[ARDEBUG] Placed model in nonAR mode (Simulator / Non-AR fallback)")
             return
@@ -162,7 +162,7 @@ class CustomARView: ARView, ARSessionDelegate {
         placedAnchors.append((anchor: anchor, entity: modelEntity, character: activeCharacter))
         selectedIndex = placedAnchors.count - 1
         onAnchorCountChanged?(placedAnchors.count)
-        onModelSelected?(activeCharacter, modelEntity.scale.x)
+        onModelSelected?(activeCharacter, 1.0)
         triggerHaptic()
 
         // 4. 1-Second Drift Check
@@ -183,8 +183,42 @@ class CustomARView: ARView, ARSessionDelegate {
         let item = placedAnchors[idx]
         item.entity.scale = SIMD3<Float>(repeating: item.character.defaultScale)
         triggerHaptic()
-        onModelSelected?(item.character, item.character.defaultScale)
-        print("[ARDEBUG] Reset scale for \(item.character.displayName) to \(item.character.defaultScale)x")
+        onModelSelected?(item.character, 1.0)
+        print("[ARDEBUG] Reset scale for \(item.character.displayName) to 1.0x (\(item.character.defaultScale))")
+    }
+
+    func adjustActiveModelScale(delta: Float) {
+        guard let idx = selectedIndex, idx < placedAnchors.count else { return }
+        let item = placedAnchors[idx]
+        let baseScale = max(item.character.defaultScale, 0.01)
+        let currentRelative = item.entity.scale.x / baseScale
+        let targetRelative = min(max(currentRelative + delta, 0.3), 3.0)
+        item.entity.scale = SIMD3<Float>(repeating: targetRelative * baseScale)
+        triggerHaptic()
+        onModelSelected?(item.character, targetRelative)
+        print("[ARDEBUG] Adjusted scale for \(item.character.displayName) to \(String(format: "%.2f", targetRelative))x")
+    }
+
+    func swapActiveModel() {
+        guard let idx = selectedIndex, idx < placedAnchors.count else { return }
+        let currentItem = placedAnchors[idx]
+        let all = MemeCharacter.allCharacters
+        guard let currentPos = all.firstIndex(of: currentItem.character) else { return }
+        let nextChar = all[(currentPos + 1) % all.count]
+
+        let newEntity = ModelManager.shared.getModelInstance(for: nextChar)
+        newEntity.position = currentItem.entity.position
+        newEntity.orientation = currentItem.entity.orientation
+        newEntity.generateCollisionShapes(recursive: true)
+        self.installGestures([.translation, .rotation, .scale], for: newEntity)
+
+        currentItem.anchor.removeChild(currentItem.entity)
+        currentItem.anchor.addChild(newEntity)
+        placedAnchors[idx] = (anchor: currentItem.anchor, entity: newEntity, character: nextChar)
+        activeCharacter = nextChar
+        triggerHaptic()
+        onModelSelected?(nextChar, 1.0)
+        print("[ARDEBUG] Swapped model to \(nextChar.displayName)")
     }
 
     func rotateActiveModel180() {
@@ -204,7 +238,9 @@ class CustomARView: ARView, ARSessionDelegate {
         selectedIndex = placedAnchors.indices.last
         onAnchorCountChanged?(placedAnchors.count)
         if let newIdx = selectedIndex {
-            onModelSelected?(placedAnchors[newIdx].character, placedAnchors[newIdx].entity.scale.x)
+            let remaining = placedAnchors[newIdx]
+            let relativeScale = remaining.entity.scale.x / max(remaining.character.defaultScale, 0.01)
+            onModelSelected?(remaining.character, relativeScale)
         } else {
             onModelDeselected?()
         }

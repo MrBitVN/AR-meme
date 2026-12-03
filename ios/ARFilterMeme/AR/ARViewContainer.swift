@@ -9,6 +9,9 @@ struct ARViewContainer: UIViewRepresentable {
     
     // Commands triggered from SwiftUI parent
     var resetScaleTrigger: Bool
+    var zoomInTrigger: Bool
+    var zoomOutTrigger: Bool
+    var swapModelTrigger: Bool
     var rotate180Trigger: Bool
     var deleteModelTrigger: Bool
     var clearAllTrigger: Bool
@@ -56,6 +59,21 @@ struct ARViewContainer: UIViewRepresentable {
             uiView.resetActiveModelScale()
         }
 
+        if zoomInTrigger != context.coordinator.lastZoomInTrigger {
+            context.coordinator.lastZoomInTrigger = zoomInTrigger
+            uiView.adjustActiveModelScale(delta: 0.15)
+        }
+
+        if zoomOutTrigger != context.coordinator.lastZoomOutTrigger {
+            context.coordinator.lastZoomOutTrigger = zoomOutTrigger
+            uiView.adjustActiveModelScale(delta: -0.15)
+        }
+
+        if swapModelTrigger != context.coordinator.lastSwapModelTrigger {
+            context.coordinator.lastSwapModelTrigger = swapModelTrigger
+            uiView.swapActiveModel()
+        }
+
         if rotate180Trigger != context.coordinator.lastRotate180Trigger {
             context.coordinator.lastRotate180Trigger = rotate180Trigger
             uiView.rotateActiveModel180()
@@ -87,6 +105,9 @@ struct ARViewContainer: UIViewRepresentable {
         var parent: ARViewContainer
         var arView: CustomARView?
         var lastResetScaleTrigger = false
+        var lastZoomInTrigger = false
+        var lastZoomOutTrigger = false
+        var lastSwapModelTrigger = false
         var lastRotate180Trigger = false
         var lastDeleteModelTrigger = false
         var lastClearAllTrigger = false

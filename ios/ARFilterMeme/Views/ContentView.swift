@@ -16,6 +16,9 @@ struct ContentView: View {
 
     // Triggers for ARView
     @State private var resetScaleTrigger = false
+    @State private var zoomInTrigger = false
+    @State private var zoomOutTrigger = false
+    @State private var swapModelTrigger = false
     @State private var rotate180Trigger = false
     @State private var deleteModelTrigger = false
     @State private var clearAllTrigger = false
@@ -51,6 +54,9 @@ struct ContentView: View {
                 selectedModelInfo: $selectedModelInfo,
                 anchorCount: $anchorCount,
                 resetScaleTrigger: resetScaleTrigger,
+                zoomInTrigger: zoomInTrigger,
+                zoomOutTrigger: zoomOutTrigger,
+                swapModelTrigger: swapModelTrigger,
                 rotate180Trigger: rotate180Trigger,
                 deleteModelTrigger: deleteModelTrigger,
                 clearAllTrigger: clearAllTrigger,
@@ -112,6 +118,7 @@ struct ContentView: View {
                         scaleFactor: info.scale,
                         onResetScale: { resetScaleTrigger.toggle() },
                         onRotate180: { rotate180Trigger.toggle() },
+                        onSwapModel: { swapModelTrigger.toggle() },
                         onDelete: { deleteModelTrigger.toggle() },
                         onDeselect: { selectedModelInfo = nil }
                     )
@@ -119,6 +126,21 @@ struct ContentView: View {
                 }
 
                 Spacer()
+
+                // Quick Zoom & Rotation Side Bar (matching Android)
+                if let info = selectedModelInfo, !recorder.isRecording {
+                    HStack {
+                        Spacer()
+                        ZoomControlSideBarView(
+                            currentScale: info.scale,
+                            onZoomIn: { zoomInTrigger.toggle() },
+                            onZoomOut: { zoomOutTrigger.toggle() },
+                            onResetScale: { resetScaleTrigger.toggle() },
+                            onRotate180: { rotate180Trigger.toggle() }
+                        )
+                    }
+                    .padding(.bottom, 8)
+                }
 
                 // Bottom Carousel (Hidden during recording)
                 if !recorder.isRecording {
@@ -258,20 +280,36 @@ struct CameraPermissionView: View {
 struct RecentPhotosView: View {
     let photos: [UIImage]
     @Environment(\.dismiss) var dismiss
+    @State private var shareImage: UIImage? = nil
 
     var body: some View {
         NavigationView {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 10) {
-                    ForEach(0..<photos.count, id: \.self) { idx in
-                        Image(uiImage: photos[idx])
-                            .resizable()
-                            .scaledToFill()
-                            .frame(height: 110)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+            Group {
+                if photos.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 48))
+                            .foregroundColor(.secondary)
+                        Text("Chưa có ảnh chụp nào")
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 10) {
+                            ForEach(0..<photos.count, id: \.self) { idx in
+                                Image(uiImage: photos[idx])
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(height: 110)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .onTapGesture {
+                                        shareImage = photos[idx]
+                                    }
+                            }
+                        }
+                        .padding()
                     }
                 }
-                .padding()
             }
             .navigationTitle("Ảnh gần đây")
             .navigationBarTitleDisplayMode(.inline)
@@ -280,6 +318,24 @@ struct RecentPhotosView: View {
                     Button("Đóng") { dismiss() }
                 }
             }
+            .sheet(isPresented: Binding(
+                get: { shareImage != nil },
+                set: { if !$0 { shareImage = nil } }
+            )) {
+                if let img = shareImage {
+                    ActivityShareSheet(items: [img])
+                }
+            }
         }
     }
+}
+
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

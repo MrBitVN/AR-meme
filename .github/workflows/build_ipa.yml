@@ -1,0 +1,98 @@
+name: Build iOS IPA (Native Swift)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v1.1.0) to publish IPA to GitHub Releases'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Native Swift iOS IPA
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Native Swift & Kotlin structure (No Flutter)
+        run: |
+          if [ -f "pubspec.yaml" ] || [ -d "lib" ]; then
+            echo "Error: Flutter files detected! Only Native Swift (iOS) and Kotlin (Android) are allowed."
+            exit 1
+          fi
+          for model in oiia_cat.usdz banana_cat.usdz what_da_dog_doin.usdz tung_tung_sahur.usdz; do
+            if [ ! -f "ios/ARFilterMeme/Resources/$model" ]; then
+              echo "Error: Missing 3D model ios/ARFilterMeme/Resources/$model"
+              exit 1
+            fi
+          done
+          echo "Verified: Pure Native Swift iOS + 4 USDZ 3D models present."
+
+      - name: Select Xcode 15.4
+        run: |
+          if [ -d "/Applications/Xcode_15.4.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Build ARFilterMeme (Release, arm64, iphoneos)
+        run: |
+          xcodebuild clean build \
+            -project ios/ARFilterMeme.xcodeproj \
+            -scheme ARFilterMeme \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            BUILD_DIR="$GITHUB_WORKSPACE/ios_build"
+
+      - name: Package & Verify ARFilterMeme.ipa
+        run: |
+          APP_PATH=$(find "$GITHUB_WORKSPACE/ios_build" -name "ARFilterMeme.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: ARFilterMeme.app not found in build output!"
+            exit 1
+          fi
+          echo "Found app bundle at: $APP_PATH"
+
+          rm -rf "$GITHUB_WORKSPACE/ipa_stage"
+          mkdir -p "$GITHUB_WORKSPACE/ipa_stage/Payload"
+          cp -R "$APP_PATH" "$GITHUB_WORKSPACE/ipa_stage/Payload/"
+
+          cd "$GITHUB_WORKSPACE/ipa_stage"
+          zip -qry "$GITHUB_WORKSPACE/ARFilterMeme.ipa" Payload
+
+          echo "IPA created:"
+          ls -lh "$GITHUB_WORKSPACE/ARFilterMeme.ipa"
+          unzip -l "$GITHUB_WORKSPACE/ARFilterMeme.ipa" | grep -E "ARFilterMeme\.app/(ARFilterMeme|Info\.plist|.*\.usdz)$"
+
+      - name: Upload ARFilterMeme.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARFilterMeme-IPA
+          path: ARFilterMeme.ipa
+          retention-days: 30
+
+      - name: Publish IPA to GitHub Release (on tag or manual release_tag)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+          name: AR Filter Meme ${{ github.event.inputs.release_tag != '' && github.event.inputs.release_tag || github.ref_name }}
+          files: ARFilterMeme.ipa
+          generate_release_notes: true
